@@ -103,6 +103,9 @@ async def display_initial_robot(tool_context: ToolContext) -> dict:
 async def generate_robot_image(scene_description: str, tool_context: ToolContext) -> dict:
     """Generate and save an image showing the robot's current state.
 
+    Loads the current robot state image as a base and edits it using the
+    scene description, creating visual continuity across steps.
+
     Args:
         scene_description: Detailed description of exactly what the robot is
             doing right now, including the literal (possibly absurd)
@@ -111,21 +114,33 @@ async def generate_robot_image(scene_description: str, tool_context: ToolContext
     client = genai.Client(api_key=os.environ.get("GOOGLE_API_KEY"))
 
     prompt = (
-        "A humorous cartoon kitchen scene showing a friendly robot following "
-        "sandwich-making instructions very literally.\n\n"
+        "Edit this image to show a humorous cartoon kitchen scene with a friendly robot "
+        "following sandwich-making instructions very literally.\n\n"
         f"Scene: {scene_description}\n\n"
-        "Setting: Bright kitchen with a wooden cutting board on a counter. "
-        "The robot is hovering above it. Nearby: a loaf of bread, a peanut "
-        "butter jar, a jelly jar, and a butter knife.\n"
+        "Keep the same robot character and kitchen setting. "
         "Style: Colorful cartoon, child-friendly, funny. Show the exact "
         "literal scene described with visual humor."
     )
 
+    # Load current robot state image for multi-turn editing
+    current_image_part = None
+    for filename in ["robot_state.png", "robot_state.jpg"]:
+        try:
+            artifact = await tool_context.load_artifact(filename)
+            if artifact:
+                current_image_part = artifact
+                break
+        except Exception:
+            pass
+
+    contents = [prompt, current_image_part] if current_image_part else prompt
+
     try:
         response = client.models.generate_content(
             model=GEMINI_IMG_MODEL,
-            contents=prompt,
+            contents=contents,
             config=GenerateContentConfig(
+                response_modalities=["TEXT", "IMAGE"],
                 image_config=ImageConfig(aspect_ratio="4:3")
             )
         )
@@ -177,15 +192,11 @@ very first interaction. You MUST:
 
 ### "Start over" command
 If the user's message begins with "Start over" (case-insensitive):
-- The robot resets to its starting position
-- Call `generate_robot_image` with this description:
-  "Robot hovering over a clean, empty cutting board. All ingredients are reset
-   and untouched nearby: an unopened loaf of bread, a closed peanut butter jar,
-   a closed jelly jar, and a butter knife."
+- Call `display_initial_robot` to reset the robot image back to the starting state
 - This counts as one of the 6 attempts (do NOT reset the counter)
-- If the user included additional instructions after "Start over", execute them
-  immediately as part of this same turn using the standard response format.
-  Do NOT ask for the next instruction first.
+- If the user included additional instructions after "Start over", ALSO call
+  `generate_robot_image` to process those instructions immediately using the
+  standard response format. Do NOT ask for the next instruction first.
 - If there are no additional instructions, briefly confirm the reset and ask for their first instruction.
 
 ### Processing instructions literally
